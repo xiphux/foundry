@@ -1,7 +1,8 @@
 name: Release due
 
 # Keeps one "Release due" issue open while the last release lacks something
-# worth shipping: a fixed vulnerability at once, anything else after 30 days.
+# worth shipping: at once for a fixed vulnerability rated high or critical, or
+# not rated, and after 30 days for anything else.
 # Nothing else says so, since Renovate's merges reach users only in a release.
 on:
   schedule:
