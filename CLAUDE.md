@@ -52,7 +52,8 @@ guard dist doesn't provide.
 
 What earns a line: commands and flags, behaviour changes, bug fixes, config
 keys, and anything that changes what happens on someone's machine. What does
-not: refactors, tests, deps, CI, docs, and internal work nobody can perceive.
+not: refactors, tests, deps (see below), CI, docs, and internal work nobody can
+perceive.
 Nor **fixes to problems introduced earlier in the same unreleased version** — no
 release carried the bug, so to a user the fix is not a change. A feature built
 over ten commits gets *one* entry, written from the user's side, not ten.

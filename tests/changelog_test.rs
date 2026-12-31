@@ -278,7 +278,8 @@ fn the_version_being_shipped_has_an_entry() {
             panic!(
                 "Cargo.toml is at {version} but CHANGELOG.md has no `## {heading}` section. \
              Add one below `## Unreleased` in the version-bump commit, holding \
-             the entries that were under it — \
+             the entries that were under it, plus the dependency line \
+             CLAUDE.md describes if the crates that ship changed — \
              dist builds the release body from that section and will publish an \
              empty release without it."
             )
