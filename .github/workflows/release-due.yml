@@ -1,0 +1,22 @@
+name: Release due
+
+# Keeps one "Release due" issue open while the last release lacks something
+# worth shipping: a fixed vulnerability at once, anything else after 30 days.
+# Nothing else says so, since Renovate's merges reach users only in a release.
+on:
+  schedule:
+    - cron: '23 14 * * 1' # Mondays, after Renovate's lock file maintenance
+  push:
+    tags: ['v[0-9]*.*.*'] # closes the issue on release
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  release-due:
+    permissions:
+      contents: read
+      issues: write
+    uses: xiphux/workflows/.github/workflows/release-due.yml@b97f0044332eda185504db2ac67e8335692e79da # main
+    with:
+      kind: binary
