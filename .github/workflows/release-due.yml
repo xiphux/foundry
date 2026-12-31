@@ -7,17 +7,20 @@ name: Release due
 on:
   schedule:
     - cron: '23 14 * * 1' # Mondays, after Renovate's lock file maintenance
-  push:
-    tags: ['v[0-9]*.*.*'] # closes the issue on release
+  workflow_run: # closes the issue once a release is published
+    workflows: [Release]
+    types: [completed]
   workflow_dispatch:
 
 permissions: {}
 
 jobs:
   release-due:
+    # That workflow also runs for pull requests.
+    if: github.event_name != 'workflow_run' || startsWith(github.event.workflow_run.head_branch, 'v')
     permissions:
       contents: read
       issues: write
-    uses: xiphux/workflows/.github/workflows/release-due.yml@b97f0044332eda185504db2ac67e8335692e79da # v1.0.0
+    uses: xiphux/workflows/.github/workflows/release-due.yml@54b377cc8d7b04f64e9926c686d56ff55e78406e # v1.1.0
     with:
       kind: binary

@@ -90,3 +90,12 @@ rules:
   # Dependabot-authored head commit whose SHA is the one CI passed, and its
   # only write is `gh pr merge`. The header of that file explains why it
   # cannot live inside ci.yml instead.
+
+  # `workflow_run` is dangerous when the run it starts uses code or artifacts
+  # from the run before it. This one checks out only the default branch, and
+  # reads which releases exist from the API. `release: published` is no
+  # alternative: GitHub starts nothing for a release created with a workflow's
+  # own token.
+  dangerous-triggers:
+    ignore:
+      - release-due.yml
