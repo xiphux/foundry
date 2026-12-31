@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v0.7.1
+
+- Updated dependencies, fixing RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659 in serde_json.
+
 ## v0.7.0
 
 ### Security
