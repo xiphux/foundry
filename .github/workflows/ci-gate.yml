@@ -115,17 +115,16 @@ jobs:
       - name: Run tests
         run: cargo test --locked
 
-  # The dependency audit, on every release and never inherited -- the one
-  # check that a pass on this exact commit does not settle, since advisories
-  # are published while the commit stands still. It is ci.yml's audit (the
-  # first steps of its `checks` job; see there): on a tag, the lock against the last commit a successful
-  # ci.yml run passed on the default branch, other than this one
-  # (scripts/audit-baseline.sh). So a finding published since then against
-  # what the last change added -- which no earlier audit could have seen --
-  # fails the release; one against something locked before that only warns,
-  # as it does on main. A release is held to main's standard, not a
-  # stricter one. A red audit fails custom-ci-gate, which release.yml's
-  # builds and `host` both need.
+  # The dependency audit, on every release and never inherited -- the one check
+  # that a pass on this exact commit does not settle, since advisories are
+  # published while the commit stands still. It is ci.yml's audit (the first
+  # steps of its `checks` job; see there): on a tag, the lock against the last
+  # commit a successful ci.yml run passed on the default branch, other than
+  # this one. So a finding published since then against what the last change
+  # added -- which no earlier audit could have seen -- fails the release; one
+  # against something locked before that only warns, as it does on main. A
+  # release is held to main's standard, not a stricter one. A red audit fails
+  # custom-ci-gate, which release.yml's builds and `host` both need.
   #
   # release.yml also calls this workflow on every pull request, so a pull
   # request is audited here as well as in ci.yml: the same comparison, run
@@ -144,7 +143,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      # scripts/audit-baseline.sh looks up the last successful run.
+      # The audit looks up the last run that passed.
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -213,16 +212,12 @@ jobs:
           CARGO_AUDIT_VERSION: ${{ steps.cargo-audit.outputs.version }}
         run: cargo install cargo-audit --locked --force --version "$CARGO_AUDIT_VERSION"
 
-      # What the audit compares against: the last commit CI passed on the
-      # target branch -- on a pull request too, not the branch's current tip,
-      # which can be a push that failed. See scripts/audit-baseline.sh.
+      # The last commit of the target branch whose audit, in ci.yml, passed.
       - name: Find the audit baseline
         id: audit-baseline
-        env:
-          GH_TOKEN: ${{ github.token }}
-          AUDIT_WORKFLOWS: ci.yml
-          AUDIT_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: scripts/audit-baseline.sh
+        uses: xiphux/workflows/audit-baseline@d928829f9308a3fbfcc3e1abb0de8d3851993e37 # v1.3.0
+        with:
+          workflows: ci.yml
 
       # Checks Cargo.lock against the RustSec advisory database. Runs as its
       # own job so a new advisory against a dependency does not read as a test
@@ -235,10 +230,7 @@ jobs:
       # instead: failing on those held every PR, related or not, and
       # deadlocked two PRs that each fixed one, since each still carried the
       # other's. scripts/audit-new-advisories.sh audits the lock at HEAD and
-      # at a baseline and compares: the last commit CI passed on the target
-      # branch, on a pull request as well as a push, so neither a push of
-      # several commits nor a PR onto a tip that failed can slip one in
-      # (scripts/audit-baseline.sh; hence `fetch-depth: 0` above).
+      # at the baseline and compares.
       - name: Audit dependencies
         env:
           AUDIT_BASE: ${{ steps.audit-baseline.outputs.sha }}

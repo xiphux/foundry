@@ -1,28 +1,19 @@
 //! The dependency audit fails a change only for the RustSec findings it adds
-//! over a baseline commit, so what decides the baseline
-//! (scripts/audit-baseline.sh) and what counts as added
-//! (scripts/audit-new-advisories.sh) are the whole of the gate. An earlier
-//! version compared a push only with its parent, and a pull request with the
-//! target branch's tip; both let a finding through, and both are pinned here.
+//! over a baseline commit, so what counts as added
+//! (scripts/audit-new-advisories.sh) is the whole of the gate here;
+//! xiphux/workflows finds the baseline, and tests that.
 //!
-//! The scripts are driven end to end against throwaway repositories, with
-//! fakes first on PATH. `gh` serves a list of workflow runs the way the API
-//! does -- filtered by workflow, branch and `status` -- through the script's
-//! own `--jq` program with the real jq, so the filters that keep a failed
-//! run or a pull request's run from becoming a baseline are exercised rather
-//! than assumed. `cargo audit --json --file <lock>` prints the lock itself --
-//! each commit's Cargo.lock here *is* the report its audit would produce, so
-//! the baseline's copy reports its own. Every child gets an environment with
-//! no GITHUB_*, GIT_* or AUDIT_* variables and no global git config, so the
-//! CI runner these tests run on cannot change what they find. They are bash
-//! scripts that only ever run on Linux CI, so these cases are Unix-only; the
-//! wiring checks at the bottom run everywhere.
+//! The script is driven end to end against throwaway repositories, with a
+//! fake cargo first on PATH. `cargo audit --json --file <lock>` prints the
+//! lock itself -- each commit's Cargo.lock here *is* the report its audit
+//! would produce, so the baseline's copy reports its own. Every child gets an
+//! environment with no GITHUB_*, GIT_* or AUDIT_* variables and no global git
+//! config, so the CI runner these tests run on cannot change what they find.
+//! It is a bash script that only ever runs on Linux CI, so these cases are
+//! Unix-only; the wiring checks at the bottom run everywhere.
 //!
-//! Separately, ci.yml and ci-gate.yml have to give the baseline step the full
-//! history, `actions: read`, and workflows that run the audit, hand the audit
-//! what it found, and never let `gate` skip it. None of those fails visibly
-//! when wrong -- a dropped AUDIT_BASE quietly falls back to comparing against
-//! HEAD's parent -- so they are pinned too.
+//! Separately, ci.yml and ci-gate.yml have to hand the audit the baseline,
+//! and never let `gate` skip it.
 
 use std::path::Path;
 
@@ -49,24 +40,6 @@ mod scripts {
         scratch: PathBuf,
     }
 
-    /// A workflow run as the API lists it. Newest first unless `at` says when.
-    #[derive(Default)]
-    struct Run<'a> {
-        sha: &'a str,
-        branch: Option<&'a str>,
-        workflow: Option<&'a str>,
-        event: Option<&'a str>,
-        conclusion: Option<&'a str>,
-        at: Option<&'a str>,
-    }
-
-    fn run(sha: &str) -> Run<'_> {
-        Run {
-            sha,
-            ..Run::default()
-        }
-    }
-
     impl Fixture {
         fn new() -> Self {
             let scratch = tempfile::tempdir().unwrap();
@@ -77,27 +50,6 @@ mod scripts {
                 std::fs::write(&path, format!("#!/usr/bin/env bash\n{body}\n")).unwrap();
                 std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
             };
-            // gh api -X GET repos/<repo>/actions/workflows/<file>/runs
-            // -f branch=<b> [-f status=<s>] ... --jq <program>: the runs in
-            // $FAKE_RUNS/runs.json for that workflow and branch -- and
-            // conclusion, if asked -- as {workflow_runs: [...]}, through
-            // <program>.
-            fake(
-                "gh",
-                r#"[ -n "${FAKE_GH_FAIL:-}" ] && { echo "gh: HTTP 500" >&2; exit 1; }
-workflow="" branch="" status="" program=""
-while [ $# -gt 0 ]; do
-  case $1 in
-    */actions/workflows/*/runs) workflow=${1%/runs}; workflow=${workflow##*/} ;;
-    -f) case $2 in branch=*) branch=${2#branch=} ;; status=*) status=${2#status=} ;; esac; shift ;;
-    --jq) program=$2; shift ;;
-  esac
-  shift
-done
-jq --arg w "$workflow" --arg b "$branch" --arg s "$status" \
-  '{workflow_runs: [.[] | select(.workflow == $w and .head_branch == $b and ($s == "" or .conclusion == $s))]}' \
-  "$FAKE_RUNS/runs.json" | jq -r "$program""#,
-            );
             // cargo audit --json --file <lock> ...: the lock is the report.
             // Each call's arguments are logged, one line per call;
             // FAKE_CARGO_STDERR is printed to stderr, as cargo audit reports
@@ -205,62 +157,6 @@ exit 2"#,
                 std::fs::read_to_string(&log).unwrap_or_default(),
             )
         }
-
-        /// Runs audit-baseline.sh as CI would. Returns the exit status, the
-        /// output, and the `sha=` it wrote, if any.
-        fn baseline(
-            &self,
-            repo: &Repo,
-            runs: &[Run],
-            env: &[(&str, &str)],
-        ) -> (bool, String, Option<String>) {
-            let runs_dir = tempfile::tempdir_in(&self.scratch).unwrap().keep();
-            let api: Vec<String> = runs
-                .iter()
-                .enumerate()
-                .map(|(i, run)| {
-                    let at = run
-                        .at
-                        .map_or_else(|| format!("2026-01-{:02}T00:00:00Z", 28 - i), str::to_string);
-                    format!(
-                        r#"{{"workflow":"{}","head_branch":"{}","head_sha":"{}","event":"{}","status":"completed","conclusion":"{}","created_at":"{at}","html_url":"https://example.test/run/{i}"}}"#,
-                        run.workflow.unwrap_or("ci.yml"),
-                        run.branch.unwrap_or("main"),
-                        run.sha,
-                        run.event.unwrap_or("push"),
-                        run.conclusion.unwrap_or("success"),
-                    )
-                })
-                .collect();
-            std::fs::write(runs_dir.join("runs.json"), format!("[{}]", api.join(","))).unwrap();
-            let output_file = runs_dir.join("github-output");
-            std::fs::write(&output_file, "").unwrap();
-            let output = self
-                .command("bash")
-                .arg(root().join("scripts/audit-baseline.sh"))
-                .current_dir(&repo.dir)
-                .env("GITHUB_OUTPUT", &output_file)
-                .env("FAKE_RUNS", &runs_dir)
-                .envs([
-                    ("GITHUB_ACTIONS", "true"),
-                    ("GITHUB_REPOSITORY", "owner/repo"),
-                    ("GITHUB_EVENT_NAME", "push"),
-                    ("GITHUB_REF_NAME", "main"),
-                    ("GITHUB_REF_TYPE", "branch"),
-                    ("GH_TOKEN", "token"),
-                    ("AUDIT_WORKFLOWS", "ci.yml"),
-                    ("AUDIT_DEFAULT_BRANCH", "main"),
-                ])
-                .envs(env.iter().copied())
-                .output()
-                .unwrap();
-            let written = std::fs::read_to_string(&output_file).unwrap();
-            let sha = written
-                .lines()
-                .find_map(|l| l.strip_prefix("sha="))
-                .map(str::to_string);
-            (output.status.success(), text(&output), sha)
-        }
     }
 
     struct Repo<'a> {
@@ -349,8 +245,6 @@ exit 2"#,
     fn assert_has(out: &str, text: &str) {
         assert!(out.contains(text), "expected {text:?} in:\n{out}");
     }
-
-    // ---- audit-new-advisories.sh ----
 
     #[test]
     fn fails_on_a_vulnerability_the_change_adds() {
@@ -624,265 +518,6 @@ exit 2"#,
         assert!(!ok, "{out}");
         assert_has(&out, "produced no report");
     }
-
-    // ---- audit-baseline.sh ----
-
-    const PULL_REQUEST: [(&str, &str); 3] = [
-        ("GITHUB_EVENT_NAME", "pull_request"),
-        ("GITHUB_BASE_REF", "main"),
-        ("GITHUB_REF_NAME", "1/merge"),
-    ];
-
-    #[test]
-    fn prints_the_first_parent_outside_actions() {
-        let f = Fixture::new();
-        let repo = f.repo("r");
-        let first = repo.commit(&clean(), "one");
-        repo.commit(&clean(), "two");
-        let output = f
-            .command("bash")
-            .arg(root().join("scripts/audit-baseline.sh"))
-            .current_dir(&repo.dir)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{}", text(&output));
-        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), first);
-    }
-
-    #[test]
-    fn on_a_push_uses_the_last_green_run_however_many_commits_came_since() {
-        let f = Fixture::new();
-        let repo = f.repo("r");
-        let green = repo.commit(&clean(), "green");
-        repo.commit(&clean(), "unverified 1");
-        repo.commit(&clean(), "unverified 2");
-        let (ok, out, sha) = f.baseline(&repo, &[run(&green)], &[]);
-        assert!(ok, "{out}");
-        assert_eq!(sha.as_deref(), Some(green.as_str()));
-    }
-
-    #[test]
-    fn skips_a_run_that_failed_however_recent() {
-        let f = Fixture::new();
-        let repo = f.repo("r");
-        let green = repo.commit(&clean(), "green");
-        let red = repo.commit(&report(&["RUSTSEC-2026-0001"], &[]), "red direct push");
-        repo.commit(&report(&["RUSTSEC-2026-0001"], &[]), "tip");
-        let runs = [
-            Run {
-                conclusion: Some("failure"),
-                ..run(&red)
-            },
-            run(&green),
-        ];
-        let (_, out, sha) = f.baseline(&repo, &runs, &[]);
-        assert_eq!(sha.as_deref(), Some(green.as_str()), "{out}");
-    }
-
-    #[test]
-    fn skips_a_pull_requests_run_even_on_a_branch_of_the_same_name() {
-        // A fork's branch can be called main; its run tested a merge commit,
-        // not the head it reports.
-        let f = Fixture::new();
-        let repo = f.repo("r");
-        let green = repo.commit(&clean(), "green");
-        let pr = repo.commit(&clean(), "a pull request head, later merged");
-        repo.commit(&clean(), "tip");
-        let runs = [
-            Run {
-                event: Some("pull_request"),
-                ..run(&pr)
-            },
-            run(&green),
-        ];
-        let (_, out, sha) = f.baseline(&repo, &runs, &[]);
-        assert_eq!(sha.as_deref(), Some(green.as_str()), "{out}");
-    }
-
-    #[test]
-    fn takes_the_newest_green_run_across_every_listed_workflow() {
-        let f = Fixture::new();
-        let repo = f.repo("r");
-        let older = repo.commit(&clean(), "green in ci.yml");
-        let newer = repo.commit(&clean(), "green in another workflow");
-        repo.commit(&clean(), "tip");
-        let runs = [
-            Run {
-                workflow: Some("ci.yml"),
-                at: Some("2026-02-01T00:00:00Z"),
-                ..run(&older)
-            },
-            Run {
-                workflow: Some("other.yml"),
-                at: Some("2026-02-02T00:00:00Z"),
-                ..run(&newer)
-            },
-        ];
-        let (_, out, sha) = f.baseline(&repo, &runs, &[("AUDIT_WORKFLOWS", "ci.yml,other.yml")]);
-        assert_eq!(sha.as_deref(), Some(newer.as_str()), "{out}");
-    }
-
-    #[test]
-    fn on_a_push_never_compares_a_commit_with_itself() {
-        let f = Fixture::new();
-        let repo = f.repo("r");
-        let earlier = repo.commit(&clean(), "earlier green");
-        let head = repo.commit(&clean(), "re-run of a green head");
-        let (_, out, sha) = f.baseline(&repo, &[run(&head), run(&earlier)], &[]);
-        assert_eq!(sha.as_deref(), Some(earlier.as_str()), "{out}");
-    }
-
-    #[test]
-    fn skips_runs_that_are_not_ancestors_or_no_longer_exist() {
-        let f = Fixture::new();
-        let repo = f.repo("r");
-        let green = repo.commit(&clean(), "green");
-        repo.git(&["checkout", "-q", "-b", "elsewhere"]);
-        let elsewhere = repo.commit(&clean(), "not an ancestor of main");
-        repo.git(&["checkout", "-q", "main"]);
-        repo.commit(&clean(), "tip");
-        let gone = "f".repeat(40);
-        let (_, out, sha) = f.baseline(&repo, &[run(&gone), run(&elsewhere), run(&green)], &[]);
-        assert_eq!(sha.as_deref(), Some(green.as_str()), "{out}");
-    }
-
-    #[test]
-    fn on_a_pull_request_uses_the_target_branchs_last_green_run_not_its_tip() {
-        let f = Fixture::new();
-        let repo = f.repo("r");
-        let green = repo.commit(&clean(), "green main");
-        repo.commit(
-            &report(&["RUSTSEC-2026-0001"], &[]),
-            "red direct push to main",
-        );
-        repo.git(&["checkout", "-q", "-b", "pr"]);
-        repo.commit(&report(&["RUSTSEC-2026-0001"], &[]), "pr change");
-        repo.git(&["checkout", "-q", "main"]);
-        repo.git(&["merge", "-q", "--no-ff", "-m", "merge ref", "pr"]);
-        let (_, out, sha) = f.baseline(&repo, &[run(&green)], &PULL_REQUEST);
-        assert_eq!(sha.as_deref(), Some(green.as_str()), "{out}");
-        // And the audit then fails the PR on what the red push brought in.
-        let (ok, out, _) = f.audit(&repo, &[("AUDIT_BASE", &green)]);
-        assert!(!ok, "{out}");
-        assert_has(
-            &out,
-            "::error title=New advisory::vulnerability RUSTSEC-2026-0001",
-        );
-    }
-
-    #[test]
-    fn on_a_pull_request_reads_ancestry_from_the_merges_first_parent() {
-        // main was force-pushed back past a green commit the PR still
-        // contains: that commit is in the merge, but no longer on the branch
-        // it targets.
-        let f = Fixture::new();
-        let repo = f.repo("r");
-        let kept = repo.commit(&clean(), "green, still on main");
-        let dropped = repo.commit(&clean(), "green, later dropped from main");
-        repo.git(&["checkout", "-q", "-b", "pr"]);
-        repo.commit(&clean(), "pr change");
-        repo.git(&["checkout", "-q", "main"]);
-        repo.git(&["reset", "-q", "--hard", &kept]);
-        repo.git(&["merge", "-q", "--no-ff", "-m", "merge ref", "pr"]);
-        let (_, out, sha) = f.baseline(&repo, &[run(&dropped), run(&kept)], &PULL_REQUEST);
-        assert_eq!(sha.as_deref(), Some(kept.as_str()), "{out}");
-    }
-
-    #[test]
-    fn on_a_pull_request_into_another_branch_uses_that_branch() {
-        let f = Fixture::new();
-        let repo = f.repo("r");
-        let on_main = repo.commit(&clean(), "green main");
-        repo.git(&["checkout", "-q", "-b", "release"]);
-        let on_release = repo.commit(&clean(), "green release");
-        repo.git(&["checkout", "-q", "-b", "pr"]);
-        repo.commit(&clean(), "pr change");
-        repo.git(&["checkout", "-q", "release"]);
-        repo.git(&["merge", "-q", "--no-ff", "-m", "merge ref", "pr"]);
-        let runs = [
-            Run {
-                branch: Some("release"),
-                ..run(&on_release)
-            },
-            run(&on_main),
-        ];
-        let mut env = PULL_REQUEST.to_vec();
-        env.push(("GITHUB_BASE_REF", "release"));
-        let (_, out, sha) = f.baseline(&repo, &runs, &env);
-        assert_eq!(sha.as_deref(), Some(on_release.as_str()), "{out}");
-    }
-
-    #[test]
-    fn for_a_tag_uses_the_default_branch_and_not_the_tagged_commit() {
-        let f = Fixture::new();
-        let repo = f.repo("r");
-        let green = repo.commit(&clean(), "green main");
-        let decoy = repo.commit(&clean(), "green on a branch named like the tag");
-        let tagged = repo.commit(&clean(), "tagged, and green on main");
-        let runs = [
-            run(&tagged),
-            Run {
-                branch: Some("v1.0.0"),
-                ..run(&decoy)
-            },
-            run(&green),
-        ];
-        let env = [("GITHUB_REF_TYPE", "tag"), ("GITHUB_REF_NAME", "v1.0.0")];
-        let (_, out, sha) = f.baseline(&repo, &runs, &env);
-        assert_eq!(sha.as_deref(), Some(green.as_str()), "{out}");
-    }
-
-    #[test]
-    fn falls_back_to_the_default_branch_then_to_no_baseline_at_all() {
-        let f = Fixture::new();
-        let repo = f.repo("r");
-        let green = repo.commit(&clean(), "green main");
-        repo.git(&["checkout", "-q", "-b", "feature"]);
-        repo.commit(&clean(), "feature work");
-        let feature = [("GITHUB_REF_NAME", "feature")];
-        let (_, out, sha) = f.baseline(&repo, &[run(&green)], &feature);
-        assert_eq!(sha.as_deref(), Some(green.as_str()), "{out}");
-        let (ok, out, sha) = f.baseline(&repo, &[], &feature);
-        assert!(ok, "{out}");
-        assert_eq!(sha.as_deref(), Some(""));
-        assert_has(&out, "everything the audit finds counts as new");
-    }
-
-    #[test]
-    fn fails_when_the_run_lookup_fails_rather_than_guessing() {
-        let f = Fixture::new();
-        let repo = f.repo("r");
-        let green = repo.commit(&clean(), "green");
-        repo.commit(&clean(), "tip");
-        let (ok, out, sha) = f.baseline(&repo, &[run(&green)], &[("FAKE_GH_FAIL", "1")]);
-        assert!(!ok, "{out}");
-        assert_eq!(sha, None);
-    }
-
-    #[test]
-    fn fails_in_a_shallow_clone() {
-        let f = Fixture::new();
-        let repo = f.repo("r");
-        repo.commit(&clean(), "one");
-        repo.commit(&clean(), "two");
-        let shallow = f.scratch.join("shallow");
-        let status = f
-            .command("git")
-            .args(["clone", "-q", "--depth", "1"])
-            .arg(format!("file://{}", repo.dir.display()))
-            .arg(&shallow)
-            .status()
-            .unwrap();
-        assert!(status.success());
-        let clone = Repo {
-            dir: shallow,
-            fixture: &f,
-        };
-        let (ok, out, sha) = f.baseline(&clone, &[], &[]);
-        assert!(!ok, "{out}");
-        assert_has(&out, "shallow");
-        assert_eq!(sha, None);
-    }
 }
 
 // ---- workflow wiring ----
@@ -955,7 +590,7 @@ fn the_audit_job_never_skips_and_never_fails_quietly() {
         }
         for step in steps(&job)
             .iter()
-            .filter(|s| s.contains("\nrun: scripts/audit-"))
+            .filter(|s| s.contains("\nid: audit-baseline\n") || s.contains("\nrun: scripts/audit-"))
         {
             assert!(
                 !step.contains("\nif:") && !step.contains("\ncontinue-on-error:"),
@@ -985,9 +620,9 @@ fn the_checks_after_the_audit_run_even_when_it_fails() {
     }
     for tool in [
         "\nrun: cargo machete\n",
-        "ghcr.io/gitleaks/gitleaks:",
-        "/actionlint\" -color",
-        "uses: zizmorcore/zizmor-action@",
+        "uses: xiphux/workflows/gitleaks@",
+        "uses: xiphux/workflows/actionlint@",
+        "uses: xiphux/workflows/zizmor@",
     ] {
         assert!(
             after.iter().any(|s| s.contains(tool)),
@@ -1010,50 +645,6 @@ fn the_audit_job_reports_under_the_name_branch_protection_requires() {
 }
 
 #[test]
-fn the_audit_job_checks_out_the_full_history() {
-    for (workflow, name) in AUDIT_JOBS {
-        let job = job(workflow, name);
-        let checkout = steps(&job)
-            .into_iter()
-            .find(|s| s.contains("uses: actions/checkout@"))
-            .unwrap_or_else(|| panic!("{workflow}: no checkout"));
-        assert!(
-            checkout.contains("\nfetch-depth: 0\n"),
-            "{workflow}: {checkout}"
-        );
-    }
-}
-
-#[test]
-fn the_audit_job_may_look_up_earlier_runs() {
-    for (workflow, name) in AUDIT_JOBS {
-        let job = job(workflow, name);
-        let permissions: Vec<&str> = job
-            .lines()
-            .skip_while(|l| *l != "    permissions:")
-            .skip(1)
-            .take_while(|l| l.starts_with("      ") && !l.starts_with("      - "))
-            .map(str::trim)
-            .filter(|l| !l.starts_with('#'))
-            .collect();
-        assert!(
-            permissions.contains(&"actions: read"),
-            "{workflow}: {permissions:?}"
-        );
-    }
-}
-
-#[test]
-fn release_yml_grants_the_release_audit_its_lookup() {
-    let job = job("release.yml", "custom-ci-gate");
-    assert!(
-        job.contains("\n    uses: ./.github/workflows/ci-gate.yml\n"),
-        "{job}"
-    );
-    assert!(job.contains("\n      actions: read\n"), "{job}");
-}
-
-#[test]
 fn the_audit_compares_against_the_baseline_ci_found() {
     for (workflow, name) in AUDIT_JOBS {
         let steps = steps(&job(workflow, name));
@@ -1069,29 +660,6 @@ fn the_audit_compares_against_the_baseline_ci_found() {
             baseline < audit,
             "{workflow}: the baseline must be found before the audit runs"
         );
-
-        let step = &steps[baseline];
-        assert!(
-            step.contains("\nrun: scripts/audit-baseline.sh\n"),
-            "{step}"
-        );
-        assert!(step.contains("\nGH_TOKEN: ${{ github.token }}\n"), "{step}");
-        assert!(
-            step.contains(
-                "\nAUDIT_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}\n"
-            ),
-            "{step}"
-        );
-        // Only workflows whose runs include the audit: ci.yml, which runs on
-        // pushes to main. (ci-gate.yml is called by release.yml, on tags and
-        // pull requests, neither of which the baseline looks for.) One that
-        // went green without auditing would make every commit it passed a
-        // baseline.
-        let workflows = step
-            .lines()
-            .find_map(|l| l.strip_prefix("AUDIT_WORKFLOWS: "))
-            .expect("no AUDIT_WORKFLOWS");
-        assert_eq!(workflows, "ci.yml", "{workflow}");
 
         assert!(
             steps[audit].contains("\nAUDIT_BASE: ${{ steps.audit-baseline.outputs.sha }}\n"),

@@ -11,14 +11,15 @@
 #
 # It audits Cargo.lock at HEAD and at a baseline commit and fails only on
 # findings HEAD has that the baseline does not. The baseline is $AUDIT_BASE,
-# which CI sets from scripts/audit-baseline.sh: the last commit a successful
-# CI run passed on the target branch, on a pull request as well as a push, so
-# a push of several commits, a run that failed and was followed by another, or
-# a pull request onto a tip that failed, cannot pass a finding nothing
-# compared against a state without it. Unset (a local run), the baseline is
-# HEAD's first parent -- outside CI only: in CI an unset $AUDIT_BASE means the
-# step lost it, and fails rather than quietly comparing against the parent.
-# Set but empty, there is no baseline and every finding counts as new.
+# which CI sets from xiphux/workflows/audit-baseline: the last commit a
+# successful CI run passed on the target branch, on a pull request as well as a
+# push, so a push of several commits, a run that failed and was followed by
+# another, or a pull request onto a tip that failed, cannot pass a finding
+# nothing compared against a state without it. Unset (a local run), the
+# baseline is HEAD's first parent -- outside CI only: in CI an unset
+# $AUDIT_BASE means the step lost it, and fails rather than quietly comparing
+# against the parent. Set but empty, there is no baseline and every finding
+# counts as new.
 #
 # A finding is a vulnerability or a warning -- unmaintained, unsound, yanked
 # -- as `--deny warnings` treated them, keyed by advisory id (a yanked version,
@@ -122,11 +123,11 @@ fi
 if [ -n "${AUDIT_BASE+set}" ]; then
   base=$AUDIT_BASE
 elif [ "${GITHUB_ACTIONS:-}" = true ]; then
-  # In CI the baseline comes from scripts/audit-baseline.sh, always, even
+  # In CI the baseline comes from the audit-baseline step, always, even
   # when it is empty. Unset there means the step lost it -- a rename, a
   # dropped `env:` -- and the parent is the comparison that let a push of
   # several commits through, so refuse rather than fall back to it.
-  fail "AUDIT_BASE is not set: in CI it must come from scripts/audit-baseline.sh"
+  fail "AUDIT_BASE is not set: in CI it must come from the audit-baseline step"
 elif base=$(git rev-parse --verify --quiet 'HEAD^1^{commit}'); then
   :
 elif [ "$(git rev-parse --is-shallow-repository)" = true ]; then
