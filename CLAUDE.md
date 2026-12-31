@@ -57,6 +57,12 @@ Nor **fixes to problems introduced earlier in the same unreleased version** — 
 release carried the bug, so to a user the fix is not a change. A feature built
 over ten commits gets *one* entry, written from the user's side, not ten.
 
+Dependency updates get their entry at release instead, since Renovate merges
+them without one. If the crates that ship changed since the last tag, the
+version-bump commit adds a single line for all of them, naming only the
+vulnerabilities fixed: `- Updated dependencies, fixing RUSTSEC-2026-0190 in
+anyhow.` That line alone is enough for a release.
+
 Keep entries to a line or two; `README.md` and `docs/` carry the detail.
 Subheadings here are mostly descriptive and release-specific — `### New Agent
 Support`, `### Quality of Life`, `### Permission Model`, `### Status
@@ -90,8 +96,9 @@ Don't name the version any earlier — whether a release ends up a patch or a
 minor depends on what lands before it. The test above asserts exactly this: the
 version in `Cargo.toml` must have a section, so a bump without a changelog
 entry fails CI before the tag exists. Its corollary is that a release with
-nothing under `## Unreleased` cannot be cut, because the new section would be
-empty. That is deliberate.
+nothing to say cannot be cut, because the new section would be empty. That is
+deliberate. A release of dependency updates alone does have something to say:
+the line described above.
 
 `dist` selects the section matching the version being tagged and ignores
 `## Unreleased` entirely — verified against `dist plan`, including with the
