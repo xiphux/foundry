@@ -13,7 +13,8 @@
 //! Unix-only; the wiring checks at the bottom run everywhere.
 //!
 //! Separately, ci.yml and ci-gate.yml have to hand the audit the baseline,
-//! and never let `gate` skip it.
+//! and never let `gate` skip it. The last tests are `gate`'s own: what it
+//! asks, and that no check skips without it.
 
 use std::path::Path;
 
@@ -667,4 +668,77 @@ fn the_audit_compares_against_the_baseline_ci_found() {
             steps[audit]
         );
     }
+}
+
+// ---- the gate ----
+
+/// The checks skip only on `gate`'s word, so a job with a condition of its
+/// own could leave them out of a merge, or of a release, with nothing red.
+#[test]
+fn every_other_job_skips_only_when_the_checks_already_passed() {
+    const UNLESS_PASSED: &str = "if: ${{ !cancelled() && needs.gate.outputs.passed != 'true' }}";
+
+    for (workflow, expected) in [
+        ("ci.yml", vec!["test", "test-result", "coverage"]),
+        ("ci-gate.yml", vec!["ci-gate"]),
+    ] {
+        let text = read(&format!(".github/workflows/{workflow}"));
+        let names: Vec<&str> = text
+            .lines()
+            .skip_while(|line| *line != "jobs:")
+            .skip(1)
+            .filter(|line| line.starts_with("  ") && !line[2..].starts_with([' ', '#']))
+            .map(|line| line.trim().trim_end_matches(':'))
+            .filter(|name| *name != "gate" && !AUDIT_JOBS.contains(&(workflow, *name)))
+            .collect();
+        assert_eq!(names, expected, "the jobs of {workflow}");
+
+        for name in names {
+            let keys = job_keys(&job(workflow, name));
+            assert!(
+                keys.iter().any(|key| key == UNLESS_PASSED),
+                "{workflow}'s {name} job skips for another reason: {keys:?}"
+            );
+            assert!(
+                !keys.iter().any(|key| key.starts_with("continue-on-error:")),
+                "{workflow}'s {name} job can fail without failing the run"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_gate_asks_about_ci_yml_and_lets_the_checks_run_when_it_breaks() {
+    for workflow in ["ci.yml", "ci-gate.yml"] {
+        let gate = job(workflow, "gate");
+        for line in [
+            "    continue-on-error: true",
+            "      actions: read",
+            "      passed: ${{ steps.earlier.outputs.passed }}",
+            "          workflows: ci.yml",
+        ] {
+            assert!(
+                gate.lines().any(|l| l == line),
+                "{workflow}'s gate has no `{line}`"
+            );
+        }
+        assert!(gate.contains("uses: xiphux/workflows/earlier-pass@"));
+    }
+
+    // Were it to skip along with `ci-gate`, the release would skip its builds.
+    assert!(
+        !job_keys(&job("ci-gate.yml", "gate"))
+            .iter()
+            .any(|key| key.starts_with("if:"))
+    );
+}
+
+/// A pull request to another branch is tested together with that branch, and
+/// nothing records which one a run was for.
+#[test]
+fn ci_runs_only_on_pull_requests_to_main() {
+    assert!(
+        read(".github/workflows/ci.yml").contains("\n  pull_request:\n    branches: [main]\n"),
+        "ci.yml's pull_request trigger lost its branch filter"
+    );
 }
