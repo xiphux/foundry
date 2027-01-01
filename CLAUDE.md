@@ -19,14 +19,16 @@ cargo machete                        # Declared crates nothing uses (CI gates on
 
 CI runs: fmt check, clippy, test, release build (all `--locked`) on Ubuntu x86_64 and arm64, macOS (plus an x86_64 macOS cross-build) and Windows — every platform release ships to — plus a coverage floor, `cargo audit`, `cargo machete`, a gitleaks secret scan and a workflow lint.
 
-The workflow lint is actionlint (workflow mistakes, including shellcheck over `run:` blocks) and zizmor (workflow security). Run them locally the way CI does:
+The workflow lint is actionlint (workflow mistakes, including shellcheck over `run:` blocks) and zizmor (workflow security). Run them locally, with the versions the shared actions in [`xiphux/workflows`](https://github.com/xiphux/workflows) pin:
 
 ```bash
-docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:latest -color
-docker run --rm -v "$PWD:/repo" -w /repo ghcr.io/zizmorcore/zizmor:latest .
+actionlint
+zizmor .
 ```
 
-Both are clean, and each exception is recorded with its reasoning in `.github/actionlint.yaml` or `.github/zizmor.yml` — nearly all of them dist-generated `release.yml` content, ignored line by line so the hand-maintained Scoop jobs in that file are still covered. Every action is pinned to a commit SHA with the version in a trailing comment, which is what Dependabot updates; `dtolnay/rust-toolchain` is pinned to its `v1` tag and passed `toolchain: stable` explicitly, because the rolling `stable` branch is what used to supply that default.
+Both are clean, and each exception is recorded with its reasoning in `.github/actionlint.yaml` or `.github/zizmor.yml` — nearly all of them dist-generated `release.yml` content, ignored line by line so the hand-maintained Scoop jobs in that file are still covered. Every action is pinned to a commit SHA with the version in a trailing comment, which is what Renovate updates.
+
+`rust-toolchain.toml` pins the compiler that CI and the release builds use, and Renovate proposes the next one, so new clippy lints fail that pull request instead of an unrelated one. Only rustup reads the file: a cargo from a distribution's packages ignores it. `.cargo/config.toml` holds back crate versions younger than three days, from cargo 1.100 on. To take one sooner, such as a security fix, set `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow` for that `cargo update`.
 
 `cargo audit` runs through `scripts/audit-new-advisories.sh`, which audits Cargo.lock at the commit and at a baseline — the last commit of the target branch (main, for a release tag) whose audit passed, which `audit-baseline` in [`xiphux/workflows`](https://github.com/xiphux/workflows) finds — and fails only on a vulnerability or warning the commit adds. One already on the base is a warning, because failing on those blocked every PR, related or not, and deadlocked two that each fixed one (hence `fetch-depth: 0` and `actions: read` on that job). In ci.yml the audit, the secret scan and the workflow lint are one job, `checks`, since each takes seconds and GitHub bills every job as at least a minute; the audit's steps come first and run unconditionally, and the rest run under `!cancelled()` so a red audit hides nothing. ci-gate.yml runs the same audit for every release, in its own `audit` job, and neither job defers to `gate`; a canary lock with a yanked crate checks that cargo audit's yank check is working. `cargo machete` runs beside `cargo audit` in the same job: both read the manifest rather than the build. It parses sources rather than compiling them, so a crate reached only through a macro or a `cfg` this platform skips can read as unused — that goes in `[package.metadata.cargo-machete]` in Cargo.toml with its reason, not behind `--skip-analysis`. Nothing needs it today.
 

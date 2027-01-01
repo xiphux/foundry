@@ -6,6 +6,14 @@ on:
   pull_request:
     branches: [main]
 
+# A rebase supersedes the run it interrupts, so pull request runs cancel
+# their predecessor. Each run on main has a group of its own, because every
+# commit there is checked, and in a shared group a newer run would replace one
+# still waiting.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 # Read-only by default, for every job here. Nothing in CI writes to the
 # repository: whatever merges a green pull request does so with its own
 # credentials, never this workflow's. A job that needs more has to say so
@@ -55,7 +63,7 @@ jobs:
       # A failure on one platform should not hide whether the others pass.
       fail-fast: false
       matrix:
-        # Every platform release ships to is built here, because Dependabot
+        # Every platform release ships to is built here, because Renovate's
         # PRs auto-merge on a green run and cargo-dist only builds on a tag:
         # otherwise a dependency update that broke one would first fail at
         # release. Windows ships via Scoop; ubuntu-24.04-arm covers
@@ -69,16 +77,18 @@ jobs:
           - ubuntu-26.04
           # renovate: github-runner
           - ubuntu-26.04-arm
-          - macos-latest
-          - windows-latest
+          # renovate: github-runner
+          - macos-26
+          # renovate: github-runner
+          - windows-2025
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       # rustup is preinstalled on every GitHub-hosted runner, so a step of
-      # our own installs the toolchain, with the same rustup commands
-      # dtolnay/rust-toolchain ran. That action publishes only moving tags
+      # our own installs the toolchain rust-toolchain.toml names, rather
+      # than dtolnay/rust-toolchain. That action publishes only moving tags
       # (`v1`), so each of its releases left our pinned commit disagreeing
       # with its `# v1` comment, which zizmor's online audit fails on -- for
       # the week Renovate's minimumReleaseAge held the digest update back.
@@ -87,13 +97,12 @@ jobs:
       - name: Install Rust
         shell: bash
         run: |
-          rustup toolchain install stable --profile minimal --no-self-update --component clippy
-          rustup default stable
+          rustup toolchain install --no-self-update
           echo CARGO_INCREMENTAL=0 >> "$GITHUB_ENV"
 
       # Swatinem/rust-cache rather than a hand-rolled actions/cache. That key
-      # was OS + arch + Cargo.lock and left out the Rust version: with
-      # `toolchain: stable` moving every six weeks, the restored target/ had
+      # was OS + arch + Cargo.lock and left out the Rust version: after each
+      # new Rust, every six weeks, the restored target/ had
       # been built by a compiler this run no longer uses, so cargo rebuilt it
       # all — and because the key had not changed, actions/cache reported a
       # hit and never saved the rebuilt target/, until Cargo.lock next moved.
@@ -185,8 +194,8 @@ jobs:
       - name: Install Rust
         shell: bash
         run: |
-          rustup toolchain install stable --profile minimal --no-self-update --component llvm-tools-preview
-          rustup default stable
+          rustup toolchain install --no-self-update
+          rustup component add llvm-tools-preview
           echo CARGO_INCREMENTAL=0 >> "$GITHUB_ENV"
 
       - name: Install cargo-llvm-cov
@@ -245,8 +254,7 @@ jobs:
       - name: Install Rust
         shell: bash
         run: |
-          rustup toolchain install stable --profile minimal --no-self-update
-          rustup default stable
+          rustup toolchain install --no-self-update
           echo CARGO_INCREMENTAL=0 >> "$GITHUB_ENV"
 
       # Keyed on the newest release, so a new cargo-audit (which can be needed

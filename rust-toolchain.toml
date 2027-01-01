@@ -1,0 +1,7 @@
+# The compiler for CI and for the released binaries. Pinned, so that a new
+# Rust, with the lints it brings, arrives in a pull request of Renovate's
+# rather than in whichever run comes next.
+[toolchain]
+channel = "1.101.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

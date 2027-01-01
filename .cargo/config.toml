@@ -1,0 +1,9 @@
+# Supply-chain cooldown: cargo ignores a version published more recently than
+# this, indirect dependencies included, unless Cargo.lock has it already.
+# Renovate merges the weekly refresh of Cargo.lock unattended, and its own
+# wait does not reach the crates in it. Three days is the shortest wait in the
+# shared Renovate preset, whose security fixes skip this one.
+#
+# Cargo reads this from 1.100 on. Older ones resolve without a cooldown.
+[registry]
+global-min-publish-age = "3 days"

@@ -64,8 +64,7 @@ jobs:
       - name: Install Rust
         shell: bash
         run: |
-          rustup toolchain install stable --profile minimal --no-self-update --component clippy
-          rustup default stable
+          rustup toolchain install --no-self-update
           echo CARGO_INCREMENTAL=0 >> "$GITHUB_ENV"
       # rust-cache for the reason ci.yml's test job gives: a hand-rolled key
       # without the Rust version goes stale every stable release and, having
@@ -126,8 +125,7 @@ jobs:
       - name: Install Rust
         shell: bash
         run: |
-          rustup toolchain install stable --profile minimal --no-self-update
-          rustup default stable
+          rustup toolchain install --no-self-update
           echo CARGO_INCREMENTAL=0 >> "$GITHUB_ENV"
 
       # Keyed on the newest release, so a new cargo-audit (which can be needed
