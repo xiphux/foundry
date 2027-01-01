@@ -737,8 +737,11 @@ fn the_gate_asks_about_ci_yml_and_lets_the_checks_run_when_it_breaks() {
 /// nothing records which one a run was for.
 #[test]
 fn ci_runs_only_on_pull_requests_to_main() {
-    assert!(
-        read(".github/workflows/ci.yml").contains("\n  pull_request:\n    branches: [main]\n"),
-        "ci.yml's pull_request trigger lost its branch filter"
-    );
+    let text = read(".github/workflows/ci.yml");
+    // By line, since a checkout on Windows ends them with CRLF.
+    let filter = text
+        .lines()
+        .skip_while(|line| *line != "  pull_request:")
+        .nth(1);
+    assert_eq!(filter, Some("    branches: [main]"));
 }
