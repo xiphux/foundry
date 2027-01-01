@@ -120,6 +120,19 @@ jobs:
           # on this branch, which can be any number of commits back.
           fetch-depth: 0
 
+      # A tag can be pushed on any commit; only one main has reached is
+      # released, so nothing unreviewed ships. Here, because this job runs on
+      # every release, and release.yml, which dist generates, needs it to
+      # pass before it publishes. That one also calls it on pull requests,
+      # which have no tag.
+      - name: The tagged commit is on main
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_REF_NAME is not on main; tag a commit main has reached." >&2
+            exit 1
+          fi
+
       # rustup is preinstalled on the runner; see ci.yml's test job for why
       # this is a step of our own rather than dtolnay/rust-toolchain.
       - name: Install Rust

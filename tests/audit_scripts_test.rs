@@ -745,3 +745,26 @@ fn ci_runs_only_on_pull_requests_to_main() {
         .nth(1);
     assert_eq!(filter, Some("    branches: [main]"));
 }
+
+// ---- the release ----
+
+/// Nothing else stops a tag on a commit that was never on main, and
+/// release.yml is dist's to generate, so the check lives in the audit job.
+#[test]
+fn a_release_has_to_be_on_main() {
+    let steps = steps(&job("ci-gate.yml", "audit"));
+    let step = steps
+        .iter()
+        .find(|s| {
+            s.contains("\nif ! git merge-base --is-ancestor \"$GITHUB_SHA\" origin/main; then\n")
+        })
+        .expect("ci-gate.yml's audit job does not check that the tag is on main");
+    assert!(
+        step.contains("\nif: startsWith(github.ref, 'refs/tags/')\n"),
+        "the check must run on every tag: {step}"
+    );
+    assert!(
+        step.contains("\nexit 1\n") && !step.contains("\ncontinue-on-error:"),
+        "the check must fail the job: {step}"
+    );
+}
