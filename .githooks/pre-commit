@@ -1,0 +1,15 @@
+#!/bin/sh
+# Secrets first: a leaked token is the one mistake a later commit can't undo.
+# Without gitleaks there is no commit, since CI scans only what is already
+# pushed.
+# A false positive is allowed with a trailing `gitleaks:allow` comment on the
+# flagged line.
+if command -v gitleaks >/dev/null 2>&1; then
+	gitleaks git --pre-commit --staged --redact --no-banner --verbose --log-level warn || exit 1
+else
+	echo "error: gitleaks is not installed, so staged changes cannot be scanned for secrets (https://github.com/gitleaks/gitleaks#installing)" >&2
+	exit 1
+fi
+
+# The whole crate rather than what is staged: it takes well under a second.
+cargo fmt -- --check

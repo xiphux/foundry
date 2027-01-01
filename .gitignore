@@ -1,1 +1,5 @@
 /target
+# Secrets stay out of git.
+.env
+.env.*
+!.env.example

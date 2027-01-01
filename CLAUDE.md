@@ -42,6 +42,8 @@ A merged update reaches users only in a release, so `release-due.yml` checks eve
 ```bash
 cargo fmt && cargo clippy --all-targets -- -D warnings
 ```
+The pre-commit hook in `.githooks/` scans what is staged for secrets, refusing the commit without [gitleaks](https://github.com/gitleaks/gitleaks#installing), and checks the formatting. Turn it on once per clone: `git config core.hooksPath .githooks`.
+
 This is mandatory — CI will reject unformatted code. Since there is no editor format-on-save in the Claude Code workflow, `cargo fmt` must be run explicitly before commits to avoid delayed CI failures.
 
 ### CHANGELOG.md is part of the change, not part of the release
