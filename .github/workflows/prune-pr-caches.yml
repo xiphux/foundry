@@ -16,4 +16,4 @@ jobs:
     permissions:
       actions: write
       pull-requests: read
-    uses: xiphux/workflows/.github/workflows/prune-pr-caches.yml@b040b2b6670f97a15a5172673f98f510484d0c26 # v1.2.0
+    uses: xiphux/workflows/.github/workflows/prune-pr-caches.yml@efc26e3306f222f543f022bcbe6beec6b1887fec # v1.7.0

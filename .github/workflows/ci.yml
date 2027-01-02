@@ -38,7 +38,8 @@ jobs:
   gate:
     name: Check for an earlier pass
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-26.04
+    # One core is enough for this.
+    runs-on: ubuntu-slim
     continue-on-error: true
     timeout-minutes: 5
     permissions:
@@ -163,7 +164,8 @@ jobs:
   test-result:
     needs: [gate, test]
     if: ${{ !cancelled() && needs.gate.outputs.passed != 'true' }}
-    runs-on: ubuntu-26.04
+    # One core is enough for this.
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
       - name: Every platform passed, or the gate stood them down
@@ -182,7 +184,7 @@ jobs:
   coverage:
     needs: gate
     if: ${{ !cancelled() && needs.gate.outputs.passed != 'true' }}
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -234,7 +236,7 @@ jobs:
   # never reports blocks every merge, so renaming it means updating the
   # required checks with it.
   checks:
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 15
     permissions:
       contents: read
@@ -369,7 +371,7 @@ jobs:
       # reasoning next to them: .github/actionlint.yaml and .github/zizmor.yml.
       - name: actionlint
         if: ${{ !cancelled() }}
-        uses: xiphux/workflows/actionlint@d928829f9308a3fbfcc3e1abb0de8d3851993e37 # v1.3.0
+        uses: xiphux/workflows/actionlint@efc26e3306f222f543f022bcbe6beec6b1887fec # v1.7.0
 
       - name: zizmor
         if: ${{ !cancelled() }}

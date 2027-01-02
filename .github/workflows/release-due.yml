@@ -21,6 +21,6 @@ jobs:
     permissions:
       contents: read
       issues: write
-    uses: xiphux/workflows/.github/workflows/release-due.yml@54b377cc8d7b04f64e9926c686d56ff55e78406e # v1.1.0
+    uses: xiphux/workflows/.github/workflows/release-due.yml@efc26e3306f222f543f022bcbe6beec6b1887fec # v1.7.0
     with:
       kind: binary
